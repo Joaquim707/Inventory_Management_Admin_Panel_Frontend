@@ -18,6 +18,7 @@ import analyticsRoutes from "./src/routes/analytics.routes.js";
 import inventoryRoutes from "./src/routes/inventory.routes.js";
 import warehouseRoutes from "./src/routes/warehouse.routes.js";
 import supplierRoutes from "./src/routes/supplier.routes.js";
+import healthRoutes from "./src/routes/health.routes.js";
 
 // Load env vars
 dotenv.config();
@@ -68,6 +69,7 @@ app.use("/api/warehouses", warehouseRoutes);
 app.use("/api/warehouse", warehouseRoutes); // Alias
 app.use("/api/suppliers", supplierRoutes);
 app.use("/api/supplier", supplierRoutes); // Alias
+app.use("/api/health", healthRoutes);
 
 // Handle unhandled routes
 app.use((req, res, next) => {
