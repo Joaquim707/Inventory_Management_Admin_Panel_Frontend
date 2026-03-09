@@ -1,0 +1,66 @@
+# System Flow & Process Document
+
+This document outlines the core operational logic and data flows within the Inventory Management System.
+
+## 1. Procurement Flow (Stock Inward)
+When items are purchased from a supplier, the system handles the physical arrival and financial adjustment.
+
+```mermaid
+sequenceDiagram
+    participant S as Supplier
+    participant App as Inventory System
+    participant DB as MongoDB
+    
+    S->>App: Deliver Goods (Purchase Order)
+    App->>App: Receive Goods & Cost Price
+    App->>DB: Create Purchase Record
+    App->>DB: Create StockMovement (INWARD)
+    App->>App: Recalculate Weighted Average Cost (WAC)
+    App->>DB: Update Product WAC & Inventory Quantity
+    App-->>S: Receipt Acknowledged
+```
+
+## 2. Sales Flow (Stock Outward)
+When a sale occurs, the system ensures data integrity and prevents overselling.
+
+```mermaid
+graph TD
+    A[Start Sale] --> B{Check Stock Availability?}
+    B -- No --> C[Error: Insufficient Stock]
+    B -- Yes --> D[Create Sale Record]
+    D --> E[Create StockMovement: OUTWARD]
+    E --> F[Atomic Update: Subtract Quantity from Warehouse]
+    F --> G[Update Dashboard KPIs]
+    G --> H[End Sale]
+```
+
+## 3. Weighted Average Costing (WAC) Logic
+The system uses WAC to maintain an accurate valuation of assets floating in the warehouse.
+
+**Formula:**
+`New WAC = (Total Current Value + Value of New Purchase) / (Total Current Quantity + New Purchase Quantity)`
+
+> [!IMPORTANT]
+> This ensures that even if prices fluctuate per batch, the profit margins remain realistic over time.
+
+## 4. Advanced Feature: Inter-Warehouse Transfer (Planned)
+How stock moves across physical locations while maintaining auditability.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Requested: Manager initiates transfer
+    Requested --> InTransit: Stock deducted from Source
+    InTransit --> Delivered: Arrives at Destination
+    Delivered --> Verified: Destination Manager confirms count
+    Verified --> [*]: Inventory adjusted at Destination
+```
+
+## 5. Automation: Low Stock Alerting
+```mermaid
+graph LR
+    A[Stock Movement] --> B[Inventory Level Check]
+    B --> C{Qty < minStockLevel?}
+    C -- Yes --> D[Trigger Webhook/Notification]
+    D --> E[Auto-Generate Draft PO]
+    C -- No --> F[Normal Operations]
+```
