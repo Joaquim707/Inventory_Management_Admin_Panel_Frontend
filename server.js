@@ -19,6 +19,8 @@ import inventoryRoutes from "./src/routes/inventory.routes.js";
 import warehouseRoutes from "./src/routes/warehouse.routes.js";
 import supplierRoutes from "./src/routes/supplier.routes.js";
 import healthRoutes from "./src/routes/health.routes.js";
+import reportRoutes from "./src/routes/report.routes.js";
+import userRoutes from "./src/routes/user.routes.js";
 
 // Load env vars
 dotenv.config();
@@ -28,7 +30,14 @@ connectDB();
 
 const app = express();
 
-// 1) GLOBAL MIDDLEWARES
+// Implement CORS FIRST so preflight checks pass before getting rate limited
+app.use(
+    cors({
+        origin: "http://localhost:5173",
+        credentials: true,
+    })
+);
+
 // Set security HTTP headers
 app.use(helmet());
 
@@ -47,14 +56,6 @@ if (process.env.NODE_ENV === "development") {
 app.use(express.json({ limit: "10kb" }));
 app.use(cookieParser());
 
-// Implement CORS
-app.use(
-    cors({
-        origin: "http://localhost:5173",
-        credentials: true,
-    })
-);
-
 // 2) ROUTES
 app.use("/api/auth", authLimiter, authRoutes);
 app.use("/api/categories", categoryRoutes);
@@ -69,6 +70,8 @@ app.use("/api/warehouses", warehouseRoutes);
 app.use("/api/warehouse", warehouseRoutes); // Alias
 app.use("/api/suppliers", supplierRoutes);
 app.use("/api/supplier", supplierRoutes); // Alias
+app.use("/api/reports", reportRoutes);
+app.use("/api/users", userRoutes);
 app.use("/api/health", healthRoutes);
 
 // Handle unhandled routes

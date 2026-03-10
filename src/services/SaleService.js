@@ -2,10 +2,11 @@ import mongoose from "mongoose";
 import Product from "../models/Product.js";
 import Sale from "../models/Sale.js";
 import AppError from "../utils/AppError.js";
-import logger from "../utils/logger.js";
-
 import InventoryService from "./InventoryService.js";
 import ServiceService from "./ServiceService.js";
+import { getFinancialYearRange } from "../utils/dateUtils.js";
+import { getPaginationOptions, getPaginationMetadata } from "../utils/pagination.utils.js";
+import logger from "../utils/logger.js";
 
 class SaleService {
     static async createSale(saleData) {
@@ -82,6 +83,43 @@ class SaleService {
             throw error;
         } finally {
             session.endSession();
+        }
+    }
+
+    static async getAllSales(userRole, query = {}) {
+        try {
+            const { page, limit, skip } = getPaginationOptions(query);
+            const { search } = query;
+
+            let filter = {};
+            if (userRole !== "admin") {
+                const { start, end } = getFinancialYearRange();
+                filter.createdAt = { $gte: start, $lte: end };
+            }
+
+            if (search) {
+                filter.invoiceNumber = { $regex: search, $options: "i" };
+            }
+
+            const total = await Sale.countDocuments(filter);
+            let queryBuilder = Sale.find(filter)
+                .populate("warehouse", "name")
+                .populate("items.product", "name sku")
+                .sort({ createdAt: -1 });
+
+            if (limit > 0) {
+                queryBuilder = queryBuilder.skip(skip).limit(limit);
+            }
+
+            const sales = await queryBuilder;
+
+            return {
+                sales,
+                pagination: getPaginationMetadata(total, page, limit)
+            };
+        } catch (error) {
+            logger.error(`Error fetching sales: ${error.message}`);
+            throw new AppError("Failed to fetch sales history", 500);
         }
     }
 }

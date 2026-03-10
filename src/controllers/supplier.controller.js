@@ -11,8 +11,8 @@ export const createSupplier = async (req, res, next) => {
 
 export const getAllSuppliers = async (req, res, next) => {
     try {
-        const suppliers = await SupplierService.getAllSuppliers();
-        res.status(200).json({ status: "success", count: suppliers.length, data: suppliers });
+        const result = await SupplierService.getAllSuppliers(req.query);
+        res.status(200).json({ status: "success", data: result });
     } catch (err) {
         next(err);
     }
@@ -38,8 +38,14 @@ export const updateSupplier = async (req, res, next) => {
 
 export const deleteSupplier = async (req, res, next) => {
     try {
-        await SupplierService.deleteSupplier(req.params.id);
-        res.status(204).json({ status: "success", data: null });
+        const result = await SupplierService.deleteSupplier(req.params.id);
+        if (result) {
+            // Soft delete occurred
+            res.status(200).json({ status: "success", data: result });
+        } else {
+            // Hard delete occurred
+            res.status(200).json({ status: "success", data: null, message: "Supplier deleted permanently" });
+        }
     } catch (err) {
         next(err);
     }

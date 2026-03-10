@@ -3,32 +3,55 @@ import Product from "../models/Product.js";
 import Inventory from "../models/Inventory.js";
 import Purchase from "../models/Purchase.js";
 import mongoose from "mongoose";
+import { getFinancialYearRange } from "../utils/dateUtils.js";
 
 class AnalyticsService {
     /**
      * Get Dashboard KPIs (Sales, Revenue, etc.)
      */
-    static async getDashboardKPIs(startDate, endDate) {
-        const query = {};
-        if (startDate || endDate) {
-            query.createdAt = {};
-            if (startDate) query.createdAt.$gte = new Date(startDate);
-            if (endDate) query.createdAt.$lte = new Date(endDate);
+    static async getDashboardKPIs(startDate, endDate, userRole) {
+        let start = startDate ? new Date(startDate) : null;
+        let end = endDate ? new Date(endDate) : null;
+
+        if (userRole !== "admin") {
+            const fy = getFinancialYearRange();
+            if (!start || start < fy.start) start = fy.start;
+            if (!end || end > fy.end) end = fy.end;
         }
 
-        const totalSales = await Sale.countDocuments(query);
-        const revenueData = await Sale.aggregate([
-            { $match: query },
-            { $group: { _id: null, totalRevenue: { $sum: "$totalAmount" } } }
-        ]);
-        const totalRevenue = revenueData.length > 0 ? revenueData[0].totalRevenue : 0;
+        const query = {};
+        if (start || end) {
+            query.createdAt = {};
+            if (start) query.createdAt.$gte = start;
+            if (end) query.createdAt.$lte = end;
+        }
 
-        const purchaseData = await Purchase.aggregate([
-            { $match: query },
-            { $group: { _id: null, totalPurchase: { $sum: "$totalAmount" }, totalLanded: { $sum: "$landedTotalAmount" } } }
+        const [
+            totalSales,
+            revenueData,
+            purchaseData,
+            totalProducts,
+            inventoryData,
+        ] = await Promise.all([
+            Sale.countDocuments(query),
+            Sale.aggregate([
+                { $match: query },
+                { $group: { _id: null, totalRevenue: { $sum: "$totalAmount" } } }
+            ]),
+            Purchase.aggregate([
+                { $match: query },
+                { $group: { _id: null, totalPurchase: { $sum: "$totalAmount" }, totalLanded: { $sum: "$landedTotalAmount" } } }
+            ]),
+            Product.countDocuments(),
+            Inventory.aggregate([
+                { $group: { _id: null, totalUnits: { $sum: "$quantity" } } }
+            ]),
         ]);
+
+        const totalRevenue = revenueData.length > 0 ? revenueData[0].totalRevenue : 0;
         const totalPurchase = purchaseData.length > 0 ? purchaseData[0].totalPurchase : 0;
         const totalLanded = purchaseData.length > 0 ? purchaseData[0].totalLanded : 0;
+        const totalInventoryUnits = inventoryData.length > 0 ? inventoryData[0].totalUnits : 0;
 
         return {
             totalSales,
@@ -36,15 +59,24 @@ class AnalyticsService {
             totalPurchase,
             totalLanded,
             netFlow: totalRevenue - totalPurchase,
-            trueNetFlow: totalRevenue - totalLanded
+            trueNetFlow: totalRevenue - totalLanded,
+            totalProducts,
+            totalInventoryUnits,
         };
     }
 
     /**
      * Get Monthly Sales Trend
      */
-    static async getSalesTrend() {
+    static async getSalesTrend(userRole) {
+        const query = {};
+        if (userRole !== "admin") {
+            const { start, end } = getFinancialYearRange();
+            query.createdAt = { $gte: start, $lte: end };
+        }
+
         return await Sale.aggregate([
+            { $match: query },
             {
                 $group: {
                     _id: { $dateToString: { format: "%Y-%m", date: "$createdAt" } },
@@ -59,8 +91,15 @@ class AnalyticsService {
     /**
      * Get Revenue breakdown by Payment Method
      */
-    static async getRevenueByPayment() {
+    static async getRevenueByPayment(userRole) {
+        const query = {};
+        if (userRole !== "admin") {
+            const { start, end } = getFinancialYearRange();
+            query.createdAt = { $gte: start, $lte: end };
+        }
+
         return await Sale.aggregate([
+            { $match: query },
             {
                 $group: {
                     _id: "$paymentMethod",
@@ -74,8 +113,15 @@ class AnalyticsService {
     /**
      * Get Top selling products
      */
-    static async getTopProducts(limit = 5) {
+    static async getTopProducts(limit = 5, userRole) {
+        const query = {};
+        if (userRole !== "admin") {
+            const { start, end } = getFinancialYearRange();
+            query.createdAt = { $gte: start, $lte: end };
+        }
+
         return await Sale.aggregate([
+            { $match: query },
             { $unwind: "$items" },
             {
                 $group: {
@@ -155,60 +201,103 @@ class AnalyticsService {
         return predictions.sort((a, b) => a.daysRemaining - b.daysRemaining);
     }
 
-    /**
-     * ABC Analysis based on revenue contribution
-     */
-    static async getABCAnalysis() {
-        const productPerformance = await Sale.aggregate([
-            { $unwind: "$items" },
-            {
-                $group: {
-                    _id: "$items.product",
-                    revenue: { $sum: { $multiply: ["$items.quantity", "$items.price"] } },
-                    totalSold: { $sum: "$items.quantity" }
-                }
-            },
-            { $sort: { revenue: -1 } }
-        ]);
+    static async getABCAnalysis(userRole) {
+        try {
+            const query = {};
+            if (userRole !== "admin") {
+                const { start, end } = getFinancialYearRange();
+                query.createdAt = { $gte: start, $lte: end };
+            }
 
-        const totalRevenue = productPerformance.reduce((sum, p) => sum + p.revenue, 0);
-        let cumulativeRevenue = 0;
-        const analysis = [];
+            // 1. Get sales performance for all products with sales in the query range
+            const productPerformance = await Sale.aggregate([
+                { $match: query },
+                { $unwind: "$items" },
+                {
+                    $group: {
+                        _id: "$items.product",
+                        revenue: { $sum: { $multiply: ["$items.quantity", "$items.price"] } },
+                        totalSold: { $sum: "$items.quantity" }
+                    }
+                },
+                { $sort: { revenue: -1 } }
+            ]);
 
-        for (const performance of productPerformance) {
-            const product = await Product.findById(performance._id).select("name sku brand modelNumber");
-            if (!product) continue;
+            // 2. Get all products to include those with 0 sales
+            const allProducts = await Product.find().select("name sku brand modelNumber");
 
-            cumulativeRevenue += performance.revenue;
-            const revenuePercentage = totalRevenue > 0 ? (cumulativeRevenue / totalRevenue) * 100 : 0;
+            // Map performance to products
+            const perfMap = new Map(productPerformance.map(p => [p._id.toString(), p]));
 
-            let category = "C";
-            if (revenuePercentage <= 70) category = "A";
-            else if (revenuePercentage <= 90) category = "B";
+            const totalRevenue = productPerformance.reduce((sum, p) => sum + p.revenue, 0);
+            let cumulativeRevenue = 0;
+            const analysis = [];
 
-            analysis.push({
-                productId: product._id,
-                name: product.name,
-                sku: product.sku,
-                brand: product.brand,
-                model: product.modelNumber,
-                revenue: performance.revenue,
-                totalSold: performance.totalSold,
-                revenuePercentage: totalRevenue > 0 ? parseFloat(((performance.revenue / totalRevenue) * 100).toFixed(2)) : 0,
-                cumulativeRevenuePercentage: parseFloat(revenuePercentage.toFixed(2)),
-                category
+            // Sort all products: those with sales first (by revenue), then others
+            const sortedProducts = allProducts.sort((a, b) => {
+                const perfA = perfMap.get(a._id.toString())?.revenue || 0;
+                const perfB = perfMap.get(b._id.toString())?.revenue || 0;
+                return perfB - perfA;
             });
-        }
 
-        return analysis;
+            for (const product of sortedProducts) {
+                const perf = perfMap.get(product._id.toString()) || { revenue: 0, totalSold: 0 };
+
+                let category = "C";
+                let revenuePct = 0;
+                let cumulativePct = 0;
+
+                if (totalRevenue > 0 && perf.revenue > 0) {
+                    const prevCumulativePct = (cumulativeRevenue / totalRevenue) * 100;
+                    cumulativeRevenue += perf.revenue;
+                    const currentCumulativePct = (cumulativeRevenue / totalRevenue) * 100;
+
+                    revenuePct = (perf.revenue / totalRevenue) * 100;
+                    cumulativePct = currentCumulativePct;
+
+                    // Thresholds: A (top 70%), B (next 20%), C (bottom 10%)
+                    // We check if the item contributes TO the top percentages
+                    if (prevCumulativePct < 70) category = "A";
+                    else if (prevCumulativePct < 90) category = "B";
+                    else category = "C";
+                } else {
+                    // Items with 0 revenue or if business has 0 total revenue
+                    category = "C";
+                    cumulativePct = totalRevenue > 0 ? (cumulativeRevenue / totalRevenue) * 100 : 0;
+                }
+
+                analysis.push({
+                    productId: product._id,
+                    name: product.name,
+                    sku: product.sku,
+                    brand: product.brand,
+                    model: product.modelNumber,
+                    revenue: perf.revenue,
+                    totalSold: perf.totalSold,
+                    revenuePercentage: parseFloat(revenuePct.toFixed(2)),
+                    cumulativeRevenuePercentage: parseFloat(cumulativePct.toFixed(2)),
+                    category
+                });
+            }
+
+            return analysis;
+        } catch (error) {
+            throw error;
+        }
     }
 
     /**
      * Get Revenue breakdown by Finance Provider
      */
-    static async getFinancingReport() {
+    static async getFinancingReport(userRole) {
+        const query = { paymentMethod: "FINANCE" };
+        if (userRole !== "admin") {
+            const { start, end } = getFinancialYearRange();
+            query.createdAt = { $gte: start, $lte: end };
+        }
+
         return await Sale.aggregate([
-            { $match: { paymentMethod: "FINANCE" } },
+            { $match: query },
             {
                 $group: {
                     _id: "$financeDetails.provider",

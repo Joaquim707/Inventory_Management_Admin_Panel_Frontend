@@ -3,7 +3,7 @@ import AppError from "../utils/AppError.js";
 
 export const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100, // Limit each IP to 100 requests per `window`
+    max: process.env.NODE_ENV === "development" ? 1000 : 100, // Higher limit in dev
     message: "Too many requests from this IP, please try again after 15 minutes",
     handler: (req, res, next, options) => {
         next(new AppError(options.message, 429));

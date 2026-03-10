@@ -5,10 +5,15 @@ const supplierSchema = new mongoose.Schema(
         name: {
             type: String,
             required: true,
+            unique: true,
         },
         contactPerson: String,
         phone: String,
-        email: String,
+        email: {
+            type: String,
+            unique: true,
+            sparse: true, // Allow multiple null/undefined values if email is optional
+        },
         address: String,
         active: {
             type: Boolean,

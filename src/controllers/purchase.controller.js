@@ -17,6 +17,18 @@ export const createPurchase = async (req, res, next) => {
 };
 
 
+export const getAllPurchases = async (req, res, next) => {
+    try {
+        const result = await PurchaseService.getAllPurchases(req.user.role, req.query);
+        res.status(200).json({
+            status: "success",
+            data: result
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const stockIn = async (req, res, next) => {
     try {
         const { productId, warehouseId, quantity } = req.body;

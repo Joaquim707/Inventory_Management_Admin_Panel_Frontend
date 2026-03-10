@@ -5,8 +5,9 @@ import AppError from "../utils/AppError.js";
 import logger from "../utils/logger.js";
 
 import InventoryService from "./InventoryService.js";
-
 import Supplier from "../models/Supplier.js";
+import { getFinancialYearRange } from "../utils/dateUtils.js";
+import { getPaginationOptions, getPaginationMetadata } from "../utils/pagination.utils.js";
 
 class PurchaseService {
     static async createPurchase(purchaseData) {
@@ -106,6 +107,38 @@ class PurchaseService {
         } finally {
             session.endSession();
         }
+    }
+
+    static async getAllPurchases(userRole, query = {}) {
+        const { page, limit, skip } = getPaginationOptions(query);
+        const { search } = query;
+
+        let filter = {};
+        if (userRole !== "admin") {
+            const { start, end } = getFinancialYearRange();
+            filter.createdAt = { $gte: start, $lte: end };
+        }
+
+        if (search) {
+            filter.invoiceNumber = { $regex: search, $options: "i" };
+        }
+
+        const total = await Purchase.countDocuments(filter);
+        let queryBuilder = Purchase.find(filter)
+            .populate("supplier", "name")
+            .populate("items.product", "name sku")
+            .sort({ createdAt: -1 });
+
+        if (limit > 0) {
+            queryBuilder = queryBuilder.skip(skip).limit(limit);
+        }
+
+        const purchases = await queryBuilder;
+
+        return {
+            purchases,
+            pagination: getPaginationMetadata(total, page, limit)
+        };
     }
 }
 

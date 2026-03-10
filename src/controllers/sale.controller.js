@@ -14,3 +14,15 @@ export const createSale = async (req, res, next) => {
         next(error);
     }
 };
+
+export const getAllSales = async (req, res, next) => {
+    try {
+        const result = await SaleService.getAllSales(req.user.role, req.query);
+        res.status(200).json({
+            status: "success",
+            data: result
+        });
+    } catch (error) {
+        next(error);
+    }
+};

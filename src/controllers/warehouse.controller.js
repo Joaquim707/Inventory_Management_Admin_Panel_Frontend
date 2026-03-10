@@ -11,8 +11,8 @@ export const createWarehouse = async (req, res, next) => {
 
 export const getAllWarehouses = async (req, res, next) => {
     try {
-        const warehouses = await WarehouseService.getAllWarehouses();
-        res.status(200).json({ status: "success", count: warehouses.length, data: warehouses });
+        const result = await WarehouseService.getAllWarehouses(req.query);
+        res.status(200).json({ status: "success", data: result });
     } catch (err) {
         next(err);
     }

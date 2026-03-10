@@ -1,4 +1,5 @@
 import Category from "../models/Categories.js";
+import { getPaginationOptions, getPaginationMetadata } from "../utils/pagination.utils.js";
 
 export const createCategory = async (req, res, next) => {
     try {
@@ -34,11 +35,28 @@ export const createCategory = async (req, res, next) => {
 
 export const getAllCategories = async (req, res, next) => {
     try {
-        const categories = await Category.find().populate("parent", "name");
+        const { skip, limit, page } = getPaginationOptions(req.query);
+        const { search } = req.query;
+        const filter = {};
+        if (search) {
+            filter.name = { $regex: search, $options: "i" };
+        }
+
+        const total = await Category.countDocuments(filter);
+        let queryBuilder = Category.find(filter).populate("parent", "name").sort({ updatedAt: -1 });
+
+        if (limit > 0) {
+            queryBuilder = queryBuilder.skip(skip).limit(limit);
+        }
+
+        const categories = await queryBuilder;
+
         res.status(200).json({
             status: "success",
-            count: categories.length,
-            data: categories
+            data: {
+                categories,
+                pagination: getPaginationMetadata(total, page, limit)
+            }
         });
     } catch (error) {
         next(error);

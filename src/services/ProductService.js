@@ -3,8 +3,10 @@ import Category from "../models/Categories.js";
 import Supplier from "../models/Supplier.js";
 import Warehouse from "../models/Warehouse.js";
 import InventoryService from "./InventoryService.js";
+import Inventory from "../models/Inventory.js";
 import AppError from "../utils/AppError.js";
 import mongoose from "mongoose";
+import { getPaginationOptions, getPaginationMetadata } from "../utils/pagination.utils.js";
 
 class ProductService {
     static async createProduct(productData, userId) {
@@ -116,91 +118,70 @@ class ProductService {
     }
 
     static async getAllProducts(query) {
-        const { search, category, sortBy, order, page, limit } = query;
+        const { page, limit, skip } = getPaginationOptions(query);
+        const { search, category, warehouse, sortBy, order } = query;
 
-        const pipeline = [];
+        const filter = { isActive: { $ne: false } };
 
-        // 1. Initial Match
-        const match = { isActive: { $ne: false } };
         if (search) {
-            match.$text = { $search: search };
+            filter.$or = [
+                { name: { $regex: search, $options: "i" } },
+                { sku: { $regex: search, $options: "i" } },
+                { brand: { $regex: search, $options: "i" } },
+                { modelNumber: { $regex: search, $options: "i" } }
+            ];
         }
-        if (category) {
-            match.category = new mongoose.Types.ObjectId(category);
+
+        if (category && mongoose.Types.ObjectId.isValid(category)) {
+            filter.category = category;
         }
-        pipeline.push({ $match: match });
 
-        // 2. Lookup Inventory for stock calculation
-        pipeline.push({
-            $lookup: {
-                from: "inventories",
-                localField: "_id",
-                foreignField: "product",
-                as: "inventoryItems"
-            }
-        });
+        if (warehouse && mongoose.Types.ObjectId.isValid(warehouse)) {
+            filter.warehouse = warehouse;
+        }
 
-        // 3. Add currentStock field
-        pipeline.push({
-            $addFields: {
-                currentStock: { $sum: "$inventoryItems.quantity" }
-            }
-        });
+        const total = await Product.countDocuments(filter);
 
-        // 4. Cleanup inventory lookup if not needed in full
-        pipeline.push({ $project: { inventoryItems: 0 } });
+        let queryBuilder = Product.find(filter)
+            .populate("category", "name")
+            .populate("supplier", "name")
+            .populate("warehouse", "name location");
 
-        // 5. Populate Category, Supplier, Warehouse
-        pipeline.push({
-            $lookup: { from: "categories", localField: "category", foreignField: "_id", as: "category" }
-        });
-        pipeline.push({ $unwind: { path: "$category", preserveNullAndEmptyArrays: true } });
-
-        pipeline.push({
-            $lookup: { from: "suppliers", localField: "supplier", foreignField: "_id", as: "supplier" }
-        });
-        pipeline.push({ $unwind: { path: "$supplier", preserveNullAndEmptyArrays: true } });
-
-        pipeline.push({
-            $lookup: { from: "warehouses", localField: "warehouse", foreignField: "_id", as: "warehouse" }
-        });
-        pipeline.push({ $unwind: { path: "$warehouse", preserveNullAndEmptyArrays: true } });
-
-        // 6. Sort
         const sort = {};
         if (sortBy) {
             sort[sortBy] = order === "desc" ? -1 : 1;
         } else {
             sort.createdAt = -1;
         }
-        pipeline.push({ $sort: sort });
+        queryBuilder = queryBuilder.sort(sort);
 
-        // 7. Pagination
-        const pageNum = parseInt(page) || 1;
-        const limitNum = parseInt(limit) || 10;
-        const skip = (pageNum - 1) * limitNum;
+        if (limit > 0) {
+            queryBuilder = queryBuilder.skip(skip).limit(limit);
+        }
 
-        // Clone pipeline for count
-        const countPipeline = [...pipeline, { $count: "total" }];
+        const products = await queryBuilder.lean();
 
-        pipeline.push({ $skip: skip });
-        pipeline.push({ $limit: limitNum });
+        // Add currentStock to each product
+        const productsWithStock = await Promise.all(products.map(async (product) => {
+            const inventoryFilter = { product: product._id };
+            if (warehouse && mongoose.Types.ObjectId.isValid(warehouse)) {
+                inventoryFilter.warehouse = warehouse;
+            }
 
-        const [products, totalResult] = await Promise.all([
-            Product.aggregate(pipeline),
-            Product.aggregate(countPipeline)
-        ]);
+            const inventoryItems = await Inventory.find(inventoryFilter);
+            const currentStock = inventoryItems.reduce((acc, item) => acc + (item.quantity || 0), 0);
+            const warehouseMinStock = inventoryItems.length > 0 ? inventoryItems[0].minStockLevel : product.minStockLevel || 5;
 
-        const total = totalResult.length > 0 ? totalResult[0].total : 0;
+            return {
+                ...product,
+                currentStock,
+                warehouseMinStock
+            };
+        }));
 
         return {
-            products,
-            pagination: {
-                total,
-                page: pageNum,
-                pages: Math.ceil(total / limitNum),
-                limit: limitNum
-            }
+            products: productsWithStock,
+            pagination: getPaginationMetadata(total, page, limit)
         };
     }
 
@@ -279,9 +260,7 @@ class ProductService {
         });
         pipeline.push({ $unwind: { path: "$warehouse", preserveNullAndEmptyArrays: true } });
 
-        const pageNum = parseInt(page) || 1;
-        const limitNum = parseInt(limit) || 10;
-        const skip = (pageNum - 1) * limitNum;
+        const { page: pageNum, limit: limitNum, skip } = getPaginationOptions(query);
 
         const countPipeline = [...pipeline, { $count: "total" }];
         pipeline.push({ $sort: { quantity: 1 } });
@@ -289,20 +268,15 @@ class ProductService {
         pipeline.push({ $limit: limitNum });
 
         const [alerts, totalResult] = await Promise.all([
-            mongoose.model("Inventory").aggregate(pipeline),
-            mongoose.model("Inventory").aggregate(countPipeline)
+            Inventory.aggregate(pipeline),
+            Inventory.aggregate(countPipeline)
         ]);
 
         const total = totalResult.length > 0 ? totalResult[0].total : 0;
 
         return {
             alerts,
-            pagination: {
-                total,
-                page: pageNum,
-                pages: Math.ceil(total / limitNum),
-                limit: limitNum
-            }
+            pagination: getPaginationMetadata(total, pageNum, limitNum)
         };
     }
 }
